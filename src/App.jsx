@@ -1,20 +1,28 @@
+
 import { useMemo, useState } from "react";
 
 const STORAGE_KEY = "dukaan-hisaab-transactions-v2";
 
-// Read saved transactions
+// Local backend URL.
+// For deployment, configure VITE_API_URL in Vercel.
+const API_BASE = (
+  import.meta.env.VITE_API_URL || "http://localhost:8000"
+).replace(/\/$/, "");
+
 function readTransactions() {
   try {
-    const value = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
+    const value = JSON.parse(
+      localStorage.getItem(STORAGE_KEY) || "[]"
+    );
     return Array.isArray(value) ? value : [];
   } catch {
     return [];
   }
 }
 
-// Today's date
 function localDay() {
   const now = new Date();
+
   const year = now.getFullYear();
   const month = String(now.getMonth() + 1).padStart(2, "0");
   const day = String(now.getDate()).padStart(2, "0");
@@ -22,7 +30,6 @@ function localDay() {
   return `${year}-${month}-${day}`;
 }
 
-// Format Indian currency
 function money(value) {
   return new Intl.NumberFormat("en-IN", {
     style: "currency",
@@ -31,7 +38,6 @@ function money(value) {
   }).format(Number(value || 0));
 }
 
-// Speak a response in Hindi
 function speak(text) {
   if (!("speechSynthesis" in window)) return;
 
@@ -44,138 +50,6 @@ function speak(text) {
   window.speechSynthesis.speak(utterance);
 }
 
-// Check whether the user is asking for the daily summary
-function isSummaryRequest(text) {
-  const value = text.toLowerCase();
-
-  const phrases = [
-    "kitna kamaya",
-    "kitni kamai",
-    "aaj ka hisaab",
-    "hisab batao",
-    "hisaab batao",
-    "total batao",
-    "summary",
-    "total income",
-    "how much did i earn",
-    "how much earned",
-    "aaj kitna bacha",
-    "kitna bacha",
-    "कितना कमाया",
-    "कितनी कमाई",
-    "हिसाब बताओ"
-  ];
-
-  return phrases.some(phrase => value.includes(phrase));
-}
-
-// Detect income or expense from the spoken sentence
-function parseTransaction(text) {
-  const clean = text.toLowerCase().trim();
-
-  // Find every amount in the sentence
-  const amountRegex = /(?:₹|rs\.?\s*)?(\d+(?:,\d{3})*(?:\.\d+)?)/gi;
-  const matches = [...clean.matchAll(amountRegex)];
-
-  if (matches.length === 0) {
-    return { error: "amount" };
-  }
-
-  // Do not silently ignore additional amounts
-  if (matches.length > 1) {
-    return {
-      error: "multiple",
-      amounts: matches.map(match =>
-        Number(match[1].replace(/,/g, ""))
-      )
-    };
-  }
-
-  const amount = Number(matches[0][1].replace(/,/g, ""));
-
-  if (!Number.isFinite(amount) || amount <= 0) {
-    return { error: "amount" };
-  }
-
-  const incomeWords = [
-    "becha",
-    "bechi",
-    "bika",
-    "bikri",
-    "sale",
-    "sold",
-    "income",
-    "kamai",
-    "mila",
-    "mile",
-    "received",
-    "jama",
-    "बेचा",
-    "बेची",
-    "बिका",
-    "बिक्री",
-    "कमाई",
-    "मिले",
-    "मिला",
-    "जमा"
-  ];
-
-  const expenseWords = [
-    "kharida",
-    "khareeda",
-    "khareedi",
-    "kharcha",
-    "kharch",
-    "diya",
-    "diye",
-    "paid",
-    "bought",
-    "purchase",
-    "expense",
-    "spend",
-    "spent",
-    "piya",
-    "khaya",
-    "khayi",
-    "खरीदा",
-    "खरीदी",
-    "खर्च",
-    "दिया",
-    "दिए",
-    "भुगतान",
-    "पिया",
-    "खाया",
-    "खाई"
-  ];
-
-  const hasIncome = incomeWords.some(word => clean.includes(word));
-  const hasExpense = expenseWords.some(word => clean.includes(word));
-
-  // Conflicting words: ask the user instead of guessing
-  if (hasIncome && hasExpense) {
-    return {
-      error: "type",
-      amount,
-      description: text.trim()
-    };
-  }
-
-  // No clear category: ask the user
-  if (!hasIncome && !hasExpense) {
-    return {
-      error: "type",
-      amount,
-      description: text.trim()
-    };
-  }
-
-  return {
-    amount,
-    kind: hasIncome ? "income" : "expense",
-    description: text.trim()
-  };
-}
-
 export default function App() {
   const [transactions, setTransactions] = useState(readTransactions);
 
@@ -185,7 +59,12 @@ export default function App() {
 
   const [transcript, setTranscript] = useState("");
   const [listening, setListening] = useState(false);
-  const [pending, setPending] = useState(null);
+  const [thinking, setThinking] = useState(false);
+
+  const [pendingTransactions, setPendingTransactions] = useState([]);
+
+  const [conversationContext, setConversationContext] = useState([]);
+
   const [error, setError] = useState("");
 
   const [manualDescription, setManualDescription] = useState("");
@@ -212,134 +91,260 @@ export default function App() {
 
   const balance = income - expenses;
 
-  // Save transactions in the browser
+  // Save data locally.
   function persist(next) {
     setTransactions(next);
     localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
   }
 
-  // Save only after confirmation
-  function save(item) {
-    if (!item || !item.amount || !item.kind || !item.description?.trim()) {
-      setError("Entry adhuri hai. Kripya details check karein.");
+  // Add one or more confirmed transactions.
+  function saveTransactions(items) {
+    if (!items.length) return;
+
+    const invalid = items.some(item =>
+      !item.description?.trim() ||
+      !Number.isFinite(Number(item.amount)) ||
+      Number(item.amount) <= 0 ||
+      !["income", "expense"].includes(item.kind)
+    );
+
+    if (invalid) {
+      setError(
+        "Kuch details adhuri hain. Amount, description aur type check karein."
+      );
       return;
     }
 
-    const transaction = {
-      ...item,
-      id: Date.now(),
+    const now = new Date();
+
+    const newTransactions = items.map((item, index) => ({
+      id: Date.now() + index,
       day: today,
-      time: new Date().toLocaleTimeString("en-IN", {
+      time: now.toLocaleTimeString("en-IN", {
         hour: "2-digit",
         minute: "2-digit"
-      })
-    };
+      }),
+      description: item.description.trim(),
+      amount: Number(item.amount),
+      kind: item.kind
+    }));
 
-    persist([transaction, ...transactions]);
+    persist([...newTransactions, ...transactions]);
 
     const reply =
-      item.kind === "income"
-        ? `${item.amount} rupaye ki kamai darj kar di.`
-        : `${item.amount} rupaye ka kharcha darj kar diya.`;
+      newTransactions.length === 1
+        ? "Transaction darj kar diya."
+        : `${newTransactions.length} transactions darj kar diye.`;
 
     setMessage(reply);
     speak(reply);
 
-    setPending(null);
+    setPendingTransactions([]);
     setTranscript("");
     setError("");
   }
 
-  // Handle what the user said
-  function processSpeech(text) {
-    setTranscript(text);
-    setError("");
-    setPending(null);
-
-    if (isSummaryRequest(text)) {
-      const reply =
-        `Aaj aapki kul kamai ${income} rupaye hai. ` +
-        `Kul kharcha ${expenses} rupaye hai. ` +
-        `Kamai mein se kharcha nikalne ke baad ${balance} rupaye bachte hain.`;
-
-      setMessage(reply);
-      speak(reply);
-      return;
-    }
-
-    const result = parseTransaction(text);
-
-    if (result.error === "amount") {
-      const reply =
-        "Rakam samajh nahi aayi. Kripya amount dobara boliye, jaise 200 rupaye.";
-
-      setMessage(reply);
-      speak(reply);
-      return;
-    }
-
-    if (result.error === "multiple") {
-      const reply =
-        `Maine ek se zyada rakam suni: ${result.amounts.join(" aur ")} rupaye. ` +
-        "Galti se entry na ho, isliye ek baar mein sirf ek transaction boliye.";
-
-      setMessage(reply);
-      speak(reply);
-      return;
-    }
-
-    if (result.error === "type") {
-      setPending({
-        ...result,
-        kind: null
-      });
-
-      const reply =
-        `${result.amount} rupaye samjhe. ` +
-        "Yeh kamai hai ya kharcha?";
-
-      setMessage(reply);
-      speak(reply);
-      return;
-    }
-
-    // Show confirmation. Do not save automatically.
-    setPending(result);
-
+  // Generate a summary from actual saved records.
+  function saySummary() {
     const reply =
-      `${result.amount} rupaye ` +
-      `${result.kind === "income" ? "ki kamai" : "ka kharcha"} samjha. ` +
-      "Kya ise darj kar doon?";
+      `Aaj aapki kul kamai ${income} rupaye hai. ` +
+      `Kul kharcha ${expenses} rupaye hai. ` +
+      `Kamai mein se kharcha nikalne ke baad ${balance} rupaye bachte hain.`;
 
     setMessage(reply);
     speak(reply);
   }
 
-  // Start voice recognition
+  // Send speech text to the Gemini backend.
+  async function processSpeech(text) {
+    setTranscript(text);
+    setError("");
+    setPendingTransactions([]);
+    setThinking(true);
+
+    setMessage("Aapki baat samajh raha hoon...");
+
+    try {
+      const response = await fetch(
+        `${API_BASE}/api/understand`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            text,
+            context: conversationContext
+          })
+        }
+      );
+
+      const result = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          result.detail || "AI service abhi available nahi hai."
+        );
+      }
+
+      let reply = result.assistant_reply || "";
+
+      // Summary: use real saved transaction totals.
+      if (result.intent === "summary") {
+        saySummary();
+
+        setConversationContext(previous => [
+          ...previous,
+          { role: "user", content: text },
+          { role: "assistant", content: "Daily summary provided." }
+        ].slice(-8));
+
+        return;
+      }
+
+      // Corrections must not silently change existing records.
+      if (result.intent === "correction") {
+        reply =
+          reply ||
+          "Aap kisi purani entry ko correct karna chahte hain. " +
+          "Kripya sahi transaction aur amount dobara batayein. " +
+          "Main bina confirmation ke purani entry nahi badlunga.";
+
+        setMessage(reply);
+        speak(reply);
+
+        setConversationContext(previous => [
+          ...previous,
+          { role: "user", content: text },
+          { role: "assistant", content: reply }
+        ].slice(-8));
+
+        return;
+      }
+
+      // Unrelated or unclear request.
+      if (result.intent !== "transaction") {
+        reply =
+          result.clarification_question ||
+          reply ||
+          "Maaf kijiye, main samajh nahi paya. Kripya dobara boliye.";
+
+        setMessage(reply);
+        speak(reply);
+
+        setConversationContext(previous => [
+          ...previous,
+          { role: "user", content: text },
+          { role: "assistant", content: reply }
+        ].slice(-8));
+
+        return;
+      }
+
+      const detected = (result.transactions || []).map((item, index) => ({
+        localId: `${Date.now()}-${index}`,
+        description: item.description || "",
+        amount: Number(item.amount),
+        kind: item.kind || "unknown"
+      }));
+
+      if (detected.length === 0) {
+        reply =
+          result.clarification_question ||
+          "Koi transaction samajh nahi aaya. Kripya dobara boliye.";
+
+        setMessage(reply);
+        speak(reply);
+        return;
+      }
+
+      // Validate AI output before showing confirmation.
+      const invalid = detected.some(item =>
+        !Number.isFinite(item.amount) ||
+        item.amount < 0 ||
+        item.amount > 10000000
+      );
+
+      if (invalid) {
+        throw new Error(
+          "AI ne amount sahi tarah identify nahi kiya. Dobara boliye."
+        );
+      }
+
+      setPendingTransactions(detected);
+
+      const hasUnclear = detected.some(item =>
+        item.amount <= 0 ||
+        item.kind === "unknown" ||
+        !["income", "expense", "unknown"].includes(item.kind)
+      );
+
+      reply = hasUnclear
+        ? `Maine ${detected.length} transaction sune hain. Kripya details check karein.`
+        : `Maine ${detected.length} transaction samjhe hain. Save karne se pehle confirm karein.`;
+
+      setMessage(reply);
+      speak(reply);
+
+      setConversationContext(previous => [
+        ...previous,
+        { role: "user", content: text },
+        {
+          role: "assistant",
+          content: JSON.stringify(detected)
+        }
+      ].slice(-8));
+
+    } catch (err) {
+      const reply =
+        err.message ||
+        "AI se connection nahi ho paya. Dobara try karein.";
+
+      setError(reply);
+      setMessage(reply);
+      speak(reply);
+
+    } finally {
+      setThinking(false);
+    }
+  }
+
+  // Update one pending transaction.
+  function updatePending(localId, field, value) {
+    setPendingTransactions(previous =>
+      previous.map(item =>
+        item.localId === localId
+          ? { ...item, [field]: value }
+          : item
+      )
+    );
+  }
+
+  // Start microphone.
   async function startListening() {
     const SpeechRecognition =
-      window.SpeechRecognition || window.webkitSpeechRecognition;
+      window.SpeechRecognition ||
+      window.webkitSpeechRecognition;
 
     if (!SpeechRecognition) {
       setError(
-        "Is browser mein voice input supported nahi hai. Chrome ya Edge use karein."
+        "Voice input supported nahi hai. Chrome ya Edge use karein."
       );
       return;
     }
 
     if (!window.isSecureContext) {
       setError(
-        "App ko localhost ya HTTPS par kholein. HTML file ko seedha open na karein."
+        "App ko localhost ya HTTPS par open karein."
       );
       return;
     }
 
     try {
       if (!navigator.mediaDevices?.getUserMedia) {
-        throw new Error("MIC_UNAVAILABLE");
+        throw new Error("Microphone access available nahi hai.");
       }
 
-      // Ask for microphone permission
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: true
       });
@@ -369,8 +374,8 @@ export default function App() {
       recognition.onerror = event => {
         const friendly =
           event.error === "not-allowed"
-            ? "Microphone permission allow karein, phir dobara try karein."
-            : "Awaaz samajh nahi aayi. Dobara boliye ya manual entry use karein.";
+            ? "Microphone permission allow karein."
+            : "Awaaz samajh nahi aayi. Dobara boliye.";
 
         setError(friendly);
         setMessage(friendly);
@@ -381,55 +386,38 @@ export default function App() {
       };
 
       recognition.start();
+
     } catch (err) {
       setListening(false);
 
-      const friendly =
-        err?.name === "NotAllowedError" || err?.name === "SecurityError"
-          ? "Microphone permission nahi mili. Browser site settings mein Microphone Allow karein."
-          : err?.message === "MIC_UNAVAILABLE"
-            ? "Chrome ya Edge mein http://localhost:5173 kholein."
-            : "Microphone start nahi ho paya. Browser aur system microphone settings check karein.";
-
-      setError(friendly);
-      setMessage(friendly);
+      setError(
+        err?.message ||
+        "Microphone start nahi ho paya."
+      );
     }
   }
 
-  // Read the daily summary aloud
-  function saySummary() {
-    const reply =
-      `Aaj aapki kul kamai ${income} rupaye hai. ` +
-      `Kul kharcha ${expenses} rupaye hai. ` +
-      `Kamai mein se kharcha nikalne ke baad ${balance} rupaye bachte hain.`;
-
-    setMessage(reply);
-    speak(reply);
-  }
-
-  // Undo latest transaction
+  // Undo latest entry.
   function undoLast() {
     if (!todaysTransactions.length) return;
 
     const latest = todaysTransactions[0];
 
-    const next = transactions.filter(tx => tx.id !== latest.id);
+    persist(
+      transactions.filter(tx => tx.id !== latest.id)
+    );
 
-    persist(next);
-
-    const reply = "Aakhri entry hata di hai.";
-
-    setMessage(reply);
-    speak(reply);
+    setMessage("Aakhri entry hata di hai.");
+    speak("Aakhri entry hata di hai.");
   }
 
-  // Delete one transaction
+  // Delete one transaction.
   function deleteTransaction(id) {
     persist(transactions.filter(tx => tx.id !== id));
     setMessage("Transaction delete kar diya.");
   }
 
-  // Export today's entries as CSV
+  // Export daily CSV.
   function exportCsv() {
     const rows = [
       ["Date", "Time", "Description", "Type", "Amount"],
@@ -445,7 +433,9 @@ export default function App() {
     const csv = rows
       .map(row =>
         row
-          .map(value => `"${String(value).replace(/"/g, '""')}"`)
+          .map(value =>
+            `"${String(value).replace(/"/g, '""')}"`
+          )
           .join(",")
       )
       .join("\n");
@@ -464,7 +454,7 @@ export default function App() {
     URL.revokeObjectURL(url);
   }
 
-  // Manual transaction entry
+  // Manual transaction.
   function submitManual(event) {
     event.preventDefault();
 
@@ -472,18 +462,30 @@ export default function App() {
       return;
     }
 
-    save({
-      description: manualDescription.trim(),
-      amount: Number(manualAmount),
-      kind: manualKind
-    });
+    saveTransactions([
+      {
+        description: manualDescription,
+        amount: Number(manualAmount),
+        kind: manualKind
+      }
+    ]);
 
     setManualDescription("");
     setManualAmount("");
   }
 
+  const canConfirm =
+    pendingTransactions.length > 0 &&
+    pendingTransactions.every(item =>
+      item.description.trim() &&
+      Number.isFinite(Number(item.amount)) &&
+      Number(item.amount) > 0 &&
+      ["income", "expense"].includes(item.kind)
+    );
+
   return (
     <main className="page">
+
       <header className="header">
         <div className="logo">DH</div>
 
@@ -502,7 +504,10 @@ export default function App() {
       )}
 
       <section className="hero card">
-        <p className="eyebrow">VOICE ASSISTANT · HINDI / HINGLISH</p>
+
+        <p className="eyebrow">
+          VOICE ASSISTANT · HINDI / HINGLISH
+        </p>
 
         <h2>Aaj ka hisaab bolkar batayein</h2>
 
@@ -513,13 +518,17 @@ export default function App() {
         <button
           className={`mic ${listening ? "active" : ""}`}
           onClick={startListening}
-          disabled={listening}
+          disabled={listening || thinking}
         >
           <span className="mic-symbol">
             {listening ? "●" : "🎙"}
           </span>
 
-          {listening ? "Sun raha hoon…" : "Bolne ke liye dabayein"}
+          {listening
+            ? "Sun raha hoon…"
+            : thinking
+              ? "Samajh raha hoon…"
+              : "Bolne ke liye dabayein"}
         </button>
 
         <p className="hint">
@@ -528,6 +537,10 @@ export default function App() {
 
         <p className="hint">
           Kharcha: “Aaj 200 rupaye ka samaan kharida”
+        </p>
+
+        <p className="hint">
+          Multiple: “500 ka samaan becha aur 200 ka doodh kharida”
         </p>
 
         <p className="hint">
@@ -540,86 +553,128 @@ export default function App() {
           </div>
         )}
 
-        {/* Confirmation section */}
-        {pending && (
+        {pendingTransactions.length > 0 && (
           <div className="confirm">
+
             <b>Transaction confirm karein</b>
 
-            <p>Speech recognition ne yeh suna:</p>
+            <p>
+              AI ne ye entries samjhi hain.
+              Save karne se pehle details check karein.
+            </p>
 
-            <input
-              value={pending.description}
-              onChange={event =>
-                setPending({
-                  ...pending,
-                  description: event.target.value
-                })
-              }
-              aria-label="Transaction description"
-            />
+            {pendingTransactions.map((item, index) => (
+              <div
+                key={item.localId}
+                style={{
+                  border: "1px solid #ddd",
+                  borderRadius: "10px",
+                  padding: "12px",
+                  marginTop: "12px"
+                }}
+              >
 
-            {pending.kind === null ? (
-              <>
-                <p>Yeh kis tarah ki entry hai?</p>
+                <b>Transaction {index + 1}</b>
 
-                <div className="actions">
-                  <button
-                    onClick={() =>
-                      setPending({
-                        ...pending,
-                        kind: "income"
-                      })
+                <label>
+                  Description
+
+                  <input
+                    value={item.description}
+                    onChange={event =>
+                      updatePending(
+                        item.localId,
+                        "description",
+                        event.target.value
+                      )
+                    }
+                    placeholder="Transaction description"
+                  />
+                </label>
+
+                <label>
+                  Amount (₹)
+
+                  <input
+                    type="number"
+                    min="0.01"
+                    step="0.01"
+                    value={item.amount > 0 ? item.amount : ""}
+                    onChange={event =>
+                      updatePending(
+                        item.localId,
+                        "amount",
+                        event.target.value
+                      )
+                    }
+                    placeholder="Amount"
+                  />
+                </label>
+
+                <label>
+                  Type
+
+                  <select
+                    value={item.kind}
+                    onChange={event =>
+                      updatePending(
+                        item.localId,
+                        "kind",
+                        event.target.value
+                      )
                     }
                   >
-                    Kamai
-                  </button>
+                    <option value="unknown">
+                      Select type
+                    </option>
 
-                  <button
-                    onClick={() =>
-                      setPending({
-                        ...pending,
-                        kind: "expense"
-                      })
-                    }
-                  >
-                    Kharcha
-                  </button>
-                </div>
-              </>
-            ) : (
-              <>
-                <p>
-                  Type:{" "}
-                  <b>
-                    {pending.kind === "income" ? "Kamai" : "Kharcha"}
-                  </b>
-                </p>
+                    <option value="income">
+                      Kamai
+                    </option>
 
-                <p>
-                  Amount: <b>{money(pending.amount)}</b>
-                </p>
+                    <option value="expense">
+                      Kharcha
+                    </option>
+                  </select>
+                </label>
 
-                <div className="actions">
-                  <button
-                    className="primary"
-                    onClick={() => save(pending)}
-                  >
-                    Haan, save karein
-                  </button>
+              </div>
+            ))}
 
-                  <button onClick={() => setPending(null)}>
-                    Cancel
-                  </button>
-                </div>
-              </>
+            <div className="actions">
+
+              <button
+                className="primary"
+                onClick={() => saveTransactions(pendingTransactions)}
+                disabled={!canConfirm}
+              >
+                Haan, sab save karein
+              </button>
+
+              <button
+                onClick={() => setPendingTransactions([])}
+              >
+                Cancel
+              </button>
+
+            </div>
+
+            {!canConfirm && (
+              <p className="small-note">
+                Save karne se pehle har entry ka amount,
+                description aur type check karein.
+              </p>
             )}
+
           </div>
         )}
+
       </section>
 
-      {/* Daily summary */}
       <section className="summary">
+
         <div className="section-head">
+
           <div>
             <p className="eyebrow">AAJ KA SUMMARY</p>
             <h2>Aapka hisaab</h2>
@@ -628,9 +683,11 @@ export default function App() {
           <button className="outline" onClick={saySummary}>
             🔊 Sunayein
           </button>
+
         </div>
 
         <div className="stats">
+
           <div className="stat green">
             <span>Total kamai</span>
             <b>{money(income)}</b>
@@ -645,17 +702,21 @@ export default function App() {
             <span>Net balance</span>
             <b>{money(balance)}</b>
           </div>
+
         </div>
 
         <p className="small-note">
-          Net balance = aaj darj ki gayi kamai − aaj darj kiya gaya kharcha.
+          Net balance = aaj darj ki gayi kamai minus
+          aaj darj kiya gaya kharcha.
           Yeh zaroori nahi ki accounting profit ho.
         </p>
+
       </section>
 
-      {/* Transaction history */}
       <section className="card ledger">
+
         <div className="section-head">
+
           <div>
             <p className="eyebrow">TRANSACTION HISTORY</p>
             <h2>Aaj ki entries</h2>
@@ -664,15 +725,21 @@ export default function App() {
           <span className="count">
             {todaysTransactions.length} entries
           </span>
+
         </div>
 
         {todaysTransactions.length === 0 ? (
+
           <p className="empty">
-            Abhi koi entry nahi hai. Pehli entry bolkar add karein.
+            Abhi koi entry nahi hai.
+            Pehli entry bolkar add karein.
           </p>
+
         ) : (
+
           todaysTransactions.map(tx => (
             <div className="transaction" key={tx.id}>
+
               <div className={`tx-icon ${tx.kind}`}>
                 {tx.kind === "income" ? "+" : "−"}
               </div>
@@ -699,11 +766,14 @@ export default function App() {
               >
                 ×
               </button>
+
             </div>
           ))
+
         )}
 
         <div className="ledger-actions">
+
           <button
             className="outline"
             onClick={undoLast}
@@ -719,14 +789,19 @@ export default function App() {
           >
             CSV export
           </button>
+
         </div>
+
       </section>
 
-      {/* Manual entry */}
       <details className="card manual">
-        <summary>Voice kaam na kare? Manual entry karein</summary>
+
+        <summary>
+          Voice kaam na kare? Manual entry karein
+        </summary>
 
         <form onSubmit={submitManual}>
+
           <label>
             Description
 
@@ -761,7 +836,9 @@ export default function App() {
 
             <select
               value={manualKind}
-              onChange={event => setManualKind(event.target.value)}
+              onChange={event =>
+                setManualKind(event.target.value)
+              }
             >
               <option value="income">Kamai</option>
               <option value="expense">Kharcha</option>
@@ -771,12 +848,15 @@ export default function App() {
           <button className="primary" type="submit">
             Entry save karein
           </button>
+
         </form>
+
       </details>
 
       <p className="footer">
         Dukaan Hisaab · Daily hisaab, sirf bolkar
       </p>
+
     </main>
   );
 }
