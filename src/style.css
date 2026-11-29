@@ -1,0 +1,26 @@
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Noto+Sans+Devanagari:wght@400;500;600;700&display=swap');
+:root{font-family:'DM Sans','Noto Sans Devanagari',sans-serif;color:#1d2b23;background:#f4f6f1}
+*{box-sizing:border-box}body{margin:0;min-width:320px}button,input,select{font:inherit}button{cursor:pointer}
+.page{width:min(880px,calc(100% - 30px));margin:auto;padding:28px 0 45px}
+.header{display:flex;align-items:center;gap:13px;margin-bottom:23px}.logo{width:48px;height:48px;border-radius:15px;background:#174c37;color:white;display:grid;place-items:center;font-weight:800}
+h1{font-size:21px;margin:0 0 3px}.header p{font-size:13px;color:#718077;margin:0}.tag{margin-left:auto;background:#e5eee7;color:#547262;padding:9px 12px;border-radius:30px;font-size:10px;font-weight:800;letter-spacing:.1em}
+.card{background:white;border:1px solid #e7ebe5;border-radius:20px;padding:24px;box-shadow:0 8px 26px #203b290c}
+.hero{text-align:center;padding:32px 22px}.eyebrow{font-size:10px;letter-spacing:.14em;font-weight:800;color:#75837a;margin:0 0 8px}
+h2{font-size:20px;margin:0}.message{max-width:550px;margin:14px auto 20px;color:#536159;line-height:1.55}
+.mic{width:min(360px,100%);min-height:74px;border:0;border-radius:17px;background:#174c37;color:white;font-weight:800;box-shadow:0 6px 0 #103b29;display:flex;align-items:center;justify-content:center;gap:12px;margin:auto}
+.mic:active{transform:translateY(2px);box-shadow:0 4px 0 #103b29}.mic.active{background:#a43d32;box-shadow:0 6px 0 #7d2c25}.mic-symbol{font-size:24px}
+.hint{font-size:12px;color:#89958c;margin:12px 0 0}.transcript,.confirm{max-width:550px;margin:16px auto 0;padding:13px;text-align:left;border-radius:12px;background:#f2f6f1;font-size:13px}
+.confirm{border:1px solid #dbe7dc}.confirm p{margin:9px 0;color:#59665e}.actions{display:flex;gap:9px;flex-wrap:wrap;margin-top:10px}.actions button,.outline{border:1px solid #d6e0d7;background:white;color:#174c37;border-radius:10px;padding:10px 13px;font-weight:700}.actions .primary,.primary{background:#174c37;color:white;border:0}
+.summary{margin:29px 0}.section-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}.section-head h2{font-size:19px}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}.stat{padding:17px;border-radius:16px;display:flex;flex-direction:column;gap:9px}.stat span{font-size:12px;color:#66736a}.stat b{font-size:clamp(20px,3vw,26px)}.green{background:#e8f4eb;color:#18734a}.red{background:#fbefec;color:#b04b3d}.dark{background:#e9f0eb;color:#174c37}
+.ledger{padding:22px}.count{font-size:12px;color:#829087}.empty{font-size:14px;color:#7b887f;padding:10px 0 0}
+.transaction{display:flex;align-items:center;gap:12px;padding:13px 0;border-top:1px solid #edf0eb}.tx-icon{width:38px;height:38px;display:grid;place-items:center;border-radius:12px;background:#e8f4eb;font-size:22px}.tx-icon.expense{background:#fbefec}
+.tx-copy{display:flex;flex-direction:column;gap:4px;flex:1;min-width:0}.tx-copy b{font-size:13px;overflow-wrap:anywhere}.tx-copy span{font-size:11px;color:#879188}.transaction>strong{font-size:14px;white-space:nowrap}.income{color:#18734a}.expense{color:#b04b3d}
+.manual{margin-top:15px}.manual summary{cursor:pointer;color:#174c37;font-weight:700}.manual form{display:grid;gap:13px;margin-top:17px}.manual label{display:grid;gap:6px;color:#5c6961;font-size:12px;font-weight:700}.manual input,.manual select{padding:12px;border:1px solid #dce3dc;border-radius:10px;background:white}.manual .primary{padding:12px;border-radius:10px;font-weight:700}
+.alert{padding:12px 14px;border-radius:12px;background:#fff1e4;color:#87521d;font-size:13px;margin-bottom:14px}.footer{text-align:center;color:#9aa39b;font-size:11px;padding-top:24px}
+@media(max-width:620px){.page{width:calc(100% - 22px);padding-top:17px}.tag{display:none}.card{padding:18px}.stats{grid-template-columns:1fr}.stat{padding:14px 16px;gap:4px}.stat b{font-size:22px}.hero{padding-top:26px}}
+
+button:disabled{opacity:.48;cursor:not-allowed;box-shadow:none}
+.small-note{font-size:11px;color:#849087;line-height:1.5;margin:10px 2px 0}
+.ledger-actions{display:flex;gap:9px;flex-wrap:wrap;margin-top:15px}
+.delete{border:0;background:#f7efed;color:#a43d32;border-radius:8px;width:28px;height:28px;font-size:20px;line-height:1}
